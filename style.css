@@ -1,0 +1,199 @@
+// HabitFlow — all data is stored locally in the browser.
+const STORAGE_KEY = "habitflow-habits-v1";
+const $ = (selector) => document.querySelector(selector);
+
+const todayKey = (date = new Date()) => {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 10);
+};
+const dateFromKey = (key) => new Date(`${key}T12:00:00`);
+const formatDate = (date, options) => new Intl.DateTimeFormat(undefined, options).format(date);
+
+function loadHabits() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    return Array.isArray(saved) ? saved : [];
+  } catch {
+    return [];
+  }
+}
+let habits = loadHabits();
+let selectedEmoji = "📚";
+let toastTimer;
+
+function saveHabits() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(habits));
+}
+function showToast(message) {
+  const toast = $("#toast");
+  toast.textContent = message;
+  toast.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove("show"), 2200);
+}
+function getStreak(habit) {
+  const completed = new Set(habit.completed || []);
+  let cursor = new Date();
+  // A habit completed today keeps its streak; otherwise count back from yesterday.
+  if (!completed.has(todayKey(cursor))) cursor.setDate(cursor.getDate() - 1);
+  let streak = 0;
+  while (completed.has(todayKey(cursor))) {
+    streak++;
+    cursor.setDate(cursor.getDate() - 1);
+  }
+  return streak;
+}
+function renderHeader() {
+  const now = new Date();
+  $("#today-date").textContent = formatDate(now, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+  $("#today-label").textContent = formatDate(now, { weekday: "long" }).toUpperCase() + " · YOUR DAILY OVERVIEW";
+}
+function renderStats() {
+  const key = todayKey();
+  const completed = habits.filter(h => (h.completed || []).includes(key)).length;
+  const total = habits.length;
+  const percentage = total ? Math.round(completed / total * 100) : 0;
+  $("#progress-value").textContent = `${percentage}%`;
+  $("#completed-count").textContent = `${completed} of ${total} completed`;
+  $("#progress-fill").style.width = `${percentage}%`;
+  $("#active-count").textContent = total;
+  $("#best-streak").innerHTML = `${habits.length ? Math.max(...habits.map(getStreak)) : 0} <small>days</small>`;
+}
+function renderDays() {
+  const today = new Date();
+  const day = today.getDay(); // Sunday = 0
+  const mondayOffset = (day + 6) % 7;
+  const monday = new Date(today);
+  monday.setDate(today.getDate() - mondayOffset);
+  const labels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  $("#day-strip").innerHTML = labels.map((label, index) => {
+    const date = new Date(monday);
+    date.setDate(monday.getDate() + index);
+    const key = todayKey(date);
+    const count = habits.filter(h => (h.completed || []).includes(key)).length;
+    const isToday = key === todayKey();
+    return `<div class="day-cell ${isToday ? "today" : ""} ${count ? "has-progress" : ""}">
+      <span>${label}</span><div class="day-circle">${date.getDate()}</div>
+    </div>`;
+  }).join("");
+}
+function renderHabits() {
+  const key = todayKey();
+  const list = $("#habit-list");
+  $("#empty-state").classList.toggle("hidden", habits.length !== 0);
+  list.classList.toggle("hidden", habits.length === 0);
+  list.innerHTML = habits.map(habit => {
+    const done = (habit.completed || []).includes(key);
+    const streak = getStreak(habit);
+    return `<article class="habit-row" data-id="${habit.id}">
+      <div class="habit-emoji" aria-hidden="true">${escapeHTML(habit.emoji)}</div>
+      <div class="habit-info"><div class="habit-name">${escapeHTML(habit.name)}</div>
+      <div class="habit-meta">${streak} day${streak === 1 ? "" : "s"} streak${done ? " · Completed today" : " · Keep it going"}</div></div>
+      <div class="habit-actions">
+        <button class="check-button ${done ? "done" : ""}" data-action="toggle" aria-label="${done ? "Mark incomplete" : "Mark complete"}: ${escapeHTML(habit.name)}" aria-pressed="${done}">✓</button>
+        <button class="delete-button" data-action="delete" aria-label="Delete ${escapeHTML(habit.name)}" title="Delete habit">×</button>
+      </div>
+    </article>`;
+  }).join("");
+}
+function renderWeek() {
+  const today = new Date();
+  const monday = new Date(today);
+  monday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
+  const labels = ["M", "T", "W", "T", "F", "S", "S"];
+  const totals = labels.map((_, index) => {
+    const date = new Date(monday);
+    date.setDate(monday.getDate() + index);
+    const key = todayKey(date);
+    return habits.filter(h => (h.completed || []).includes(key)).length;
+  });
+  const max = Math.max(1, habits.length);
+  $("#week-chart").innerHTML = totals.map((count, index) => {
+    const height = count ? Math.max(8, count / max * 100) : 3;
+    const date = new Date(monday);
+    date.setDate(monday.getDate() + index);
+    return `<div class="bar-column ${todayKey(date) === todayKey() ? "today" : ""}">
+      <div class="bar-value" style="height:${height}% " title="${count} completed"></div>
+      <span class="bar-label">${labels[index]}</span></div>`;
+  }).join("");
+  const total = totals.reduce((sum, value) => sum + value, 0);
+  $("#week-total").textContent = `${total} completion${total === 1 ? "" : "s"}`;
+}
+function render() {
+  renderHeader();
+  renderStats();
+  renderDays();
+  renderHabits();
+  renderWeek();
+}
+function escapeHTML(value) {
+  return String(value).replace(/[&<>"']/g, char => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[char]);
+}
+function openModal() {
+  $("#modal-backdrop").classList.remove("hidden");
+  $("#habit-name").focus();
+}
+function closeModal() {
+  $("#modal-backdrop").classList.add("hidden");
+  $("#habit-form").reset();
+  selectEmoji("📚");
+}
+function selectEmoji(emoji) {
+  selectedEmoji = emoji;
+  document.querySelectorAll(".emoji-option").forEach(button => {
+    button.classList.toggle("selected", button.dataset.emoji === emoji);
+  });
+}
+
+$("#open-modal").addEventListener("click", openModal);
+$("#empty-add").addEventListener("click", openModal);
+$("#close-modal").addEventListener("click", closeModal);
+$("#modal-backdrop").addEventListener("click", event => {
+  if (event.target === $("#modal-backdrop")) closeModal();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && !$("#modal-backdrop").classList.contains("hidden")) closeModal();
+});
+$("#emoji-picker").addEventListener("click", event => {
+  const button = event.target.closest("[data-emoji]");
+  if (button) selectEmoji(button.dataset.emoji);
+});
+$("#habit-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const name = $("#habit-name").value.trim();
+  if (!name) return;
+  habits.push({ id: (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())), name, emoji: selectedEmoji, completed: [] });
+  saveHabits();
+  render();
+  closeModal();
+  showToast("Your new habit is ready!");
+});
+$("#habit-list").addEventListener("click", event => {
+  const button = event.target.closest("button[data-action]");
+  if (!button) return;
+  const row = button.closest(".habit-row");
+  const habit = habits.find(item => item.id === row.dataset.id);
+  if (!habit) return;
+  if (button.dataset.action === "toggle") {
+    const key = todayKey();
+    const completed = new Set(habit.completed || []);
+    if (completed.has(key)) {
+      completed.delete(key);
+      showToast("Habit marked as incomplete.");
+    } else {
+      completed.add(key);
+      showToast("Nice work! Habit completed.");
+    }
+    habit.completed = [...completed].sort();
+  } else if (button.dataset.action === "delete") {
+    if (!confirm(`Delete "${habit.name}" and its history?`)) return;
+    habits = habits.filter(item => item.id !== habit.id);
+    showToast("Habit deleted.");
+  }
+  saveHabits();
+  render();
+});
+
+render();
